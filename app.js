@@ -3,6 +3,7 @@ const app = express();
 const mysql = require('mysql2');
 const QRCode = require('qrcode');
 const puppeteer = require('puppeteer');
+const { setIntervalAsync } = require('set-interval-async');
 
 // Настройка подключения к базе данных
 const connection = mysql.createConnection({
@@ -19,6 +20,19 @@ connection.connect(function(err) {
     }
     console.log('Подключено к БД с ID ' + connection.threadId);
 });
+// ====== ФУНКЦИЯ ДЛЯ ОБНОВЛЕНИЯ lastMessage ======
+function updateUserLastMessage(userId) {
+    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    const query = `
+        INSERT INTO Users (id, lastMessage) VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE lastMessage = VALUES(lastMessage)
+    `;
+    connection.query(query, [userId, today], (err) => {
+        if (err) {
+            console.error('Ошибка обновления lastMessage для пользователя', userId, ':', err);
+        }
+    });
+}
 
 // ====== СТАРЫЕ МАРШРУТЫ ======
 app.get('/static', function(request, response) {
@@ -175,6 +189,7 @@ const bot = new TelegramBot(token, { polling: true });
 // срабатывает этот код[reference:14][reference:15].
 bot.onText(/\/start/, (msg) => {
     // msg — это объект с информацией о сообщении и о пользователе[reference:16]
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id; // Получаем уникальный ID чата с пользователем[reference:17]
 
     // Отправляем приветственное сообщение
@@ -185,6 +200,7 @@ bot.onText(/\/start/, (msg) => {
 // Если пользователь напишет что-то другое, бот тоже ответит
 // Команда /help — список команд
 bot.onText(/\/help/, (msg) => {
+    updateUserLastMessage(msg.from.id);
     const helpText =
         'Доступные команды:\n' +
         '/help - показать список команд\n' +
@@ -192,25 +208,28 @@ bot.onText(/\/help/, (msg) => {
         '/creator - информация о создателе\n' +
         '/randomItem - случайный предмет из БД\n' +
         '/deleteItem ID - удалить предмет по ID\n' +
-        '/getItemByID ID - получить предмет по ID';
+        '/getItemByID ID - получить предмет по ID' +
         '!qr текст - создать QR-код из текста или ссылки\n' +
-        '!webscr URL - сделать скриншот веб-страницы'
+        '!webscr URL - сделать скриншот веб-страницы' ;
     bot.sendMessage(msg.chat.id, helpText);
 });
 
 // Команда /site — ссылка на сайт Октагона
 bot.onText(/\/site/, (msg) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     bot.sendMessage(chatId, 'https://octagon.ru');
 });
 
 // Команда /creator — информация о создателе
 bot.onText(/\/creator/, (msg) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     bot.sendMessage(chatId, 'Создатель: Gusev Denis'); // замени на своё ФИО
 });
 // Команда /randomItem – случайный предмет из БД
 bot.onText(/\/randomItem/, (msg) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     const query = 'SELECT * FROM Items ORDER BY RAND() LIMIT 1';
     connection.query(query, (err, results) => {
@@ -230,6 +249,7 @@ bot.onText(/\/randomItem/, (msg) => {
 });
 // Команда /deleteItem ID – удалить предмет по ID
 bot.onText(/\/deleteItem (.+)/, (msg, match) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     const id = parseInt(match[1], 10);
     if (isNaN(id)) {
@@ -264,6 +284,7 @@ bot.onText(/\/deleteItem (.+)/, (msg, match) => {
 });
 // Команда /getItemByID ID – получить предмет по ID
 bot.onText(/\/getItemByID (.+)/, (msg, match) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     const id = parseInt(match[1], 10);
     if (isNaN(id)) {
@@ -289,6 +310,7 @@ bot.onText(/\/getItemByID (.+)/, (msg, match) => {
 });
 // Команда !qr — генерация QR-кода
 bot.onText(/!qr (.+)/, async (msg, match) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     const text = match[1];
 
@@ -304,6 +326,7 @@ bot.onText(/!qr (.+)/, async (msg, match) => {
 });
 // Команда !webscr — создание скриншота сайта
 bot.onText(/!webscr (.+)/, async (msg, match) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     let url = match[1];
 
@@ -343,6 +366,7 @@ bot.onText(/!webscr (.+)/, async (msg, match) => {
     }
 });
 bot.on('message', (msg) => {
+    updateUserLastMessage(msg.from.id);
     const chatId = msg.chat.id;
     // Если это не команда /start, отправляем приветствие
     // Это условие нужно, чтобы не дублировать ответ на /start
@@ -352,6 +376,67 @@ bot.on('message', (msg) => {
 });
 
 console.log('Telegram бот запущен и слушает сообщения...');
+// ====== ТАЙМЕР ДЛЯ ПРОВЕРКИ АКТИВНОСТИ ПОЛЬЗОВАТЕЛЕЙ ======
+
+async function checkInactiveUsers() {
+    console.log('🕐 Запущена проверка неактивных пользователей...');
+
+    const twoDaysAgo = new Date();
+    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+    const twoDaysAgoStr = twoDaysAgo.toISOString().split('T')[0];
+
+    const query = 'SELECT id FROM Users WHERE lastMessage <= ?';
+    connection.query(query, [twoDaysAgoStr], (err, results) => {
+        if (err) {
+            console.error('Ошибка при поиске неактивных пользователей:', err);
+            return;
+        }
+
+        console.log(`Найдено ${results.length} неактивных пользователей`);
+
+        results.forEach((user) => {
+            const userId = user.id;
+            const randomQuery = 'SELECT * FROM Items ORDER BY RAND() LIMIT 1';
+            connection.query(randomQuery, (err, items) => {
+                if (err) {
+                    console.error('Ошибка при получении случайного предмета для пользователя', userId, ':', err);
+                    return;
+                }
+                if (items.length === 0) {
+                    console.log('Нет предметов в базе данных для отправки пользователю', userId);
+                    return;
+                }
+                const item = items[0];
+                const message = `(${item.id}) - ${item.name}: ${item.desc}`;
+                bot.sendMessage(userId, message)
+                    .then(() => {
+                        console.log(`✅ Отправлен randomItem пользователю ${userId}`);
+                    })
+                    .catch((err) => {
+                        console.error(`❌ Не удалось отправить сообщение пользователю ${userId}:`, err);
+                    });
+            });
+        });
+    });
+}
+
+async function scheduleDailyTask() {
+    const now = new Date();
+    const target = new Date(now);
+    target.setHours(13, 0, 0, 0);
+    if (now > target) {
+        target.setDate(target.getDate() + 1);
+    }
+    const msUntilTarget = target - now;
+    console.log(`⏳ Первый запуск проверки через ${Math.round(msUntilTarget / 60000)} минут (в 13:00 МСК)`);
+
+    setTimeout(() => {
+        checkInactiveUsers();
+        setIntervalAsync(checkInactiveUsers, 24 * 60 * 60 * 1000);
+    }, msUntilTarget);
+}
+
+scheduleDailyTask();
 app.listen(3000, function() {
     console.log('Сервер запущен на http://localhost:3000');
 });
