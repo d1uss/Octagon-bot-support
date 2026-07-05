@@ -4,6 +4,7 @@ const mysql = require('mysql2');
 const QRCode = require('qrcode');
 const puppeteer = require('puppeteer');
 const { setIntervalAsync } = require('set-interval-async');
+const axios = require('axios');
 
 // Настройка подключения к базе данных
 const connection = mysql.createConnection({
@@ -20,6 +21,9 @@ connection.connect(function(err) {
     }
     console.log('Подключено к БД с ID ' + connection.threadId);
 });
+// ====== НАСТРОЙКА VK API ======
+const VK_TOKEN = 'vk1.a.XMityxr8Yo27Cgqv5EKGIlXLn46k9wcxVKOkx1vMzBAziMKUolSFGeopP9FAxa3DaYvUut8iZEU4mC4u0oT_pj5jj-fv5F2E6fjl8RdrNgXT8gypdtjYaTrLBGd4GEBLBPrTU3ZL9iZVNFTv_x5DHew1YqWerREBJJczvke8GWNyvz8iFSk2AlqUB9DGahKl6QXKqhgC7CacgVnhwR58KA'; // Замени на свой защищённый ключ
+const VK_API_VERSION = '5.131';
 // ====== ФУНКЦИЯ ДЛЯ ОБНОВЛЕНИЯ lastMessage ======
 function updateUserLastMessage(userId) {
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
@@ -33,7 +37,117 @@ function updateUserLastMessage(userId) {
         }
     });
 }
+// ====== ФУНКЦИЯ ДЛЯ ПРОВЕРКИ СТРАНИЦЫ ВК ======
+async function checkVKProfile(identifier) {
+    let userId = identifier;
+    
+    if (identifier.includes('vk.com/') || identifier.includes('vkontakte.ru/')) {
+        const match = identifier.match(/vk\.com\/(id)?([a-zA-Z0-9_]+)/);
+        if (match) {
+            userId = match[2];
+        } else {
+            return { error: 'Не удалось распознать ссылку' };
+        }
+    }
 
+    try {
+        const response = await axios.get('https://api.vk.com/method/users.get', {
+            params: {
+                user_ids: userId,
+                fields: 'followers_count,sex,status,last_seen,has_mobile,has_photo,can_write_private_message,photo_max,online',
+                access_token: VK_TOKEN,
+                v: VK_API_VERSION
+            }
+        });
+
+        const data = response.data;
+
+        if (data.error) {
+            return { error: `Ошибка VK API: ${data.error.error_msg}` };
+        }
+
+        if (!data.response || data.response.length === 0) {
+            return { error: 'Пользователь не найден' };
+        }
+
+        const user = data.response[0];
+        
+        // Анализ на "фейковость"
+        let score = 100;
+        const reasons = [];
+
+        if (!user.has_photo) {
+            score -= 20;
+            reasons.push('❌ Нет фото профиля (-20)');
+        }
+        if (!user.status || user.status.trim() === '') {
+            score -= 10;
+            reasons.push('❌ Не заполнен статус (-10)');
+        }
+        if (!user.followers_count || user.followers_count < 5) {
+            score -= 15;
+            reasons.push('❌ Мало подписчиков (менее 5) (-15)');
+        }
+        if (!user.has_mobile) {
+            score -= 10;
+            reasons.push('❌ Нет привязанного мобильного (-10)');
+        }
+        if (!user.sex || user.sex === 0) {
+            score -= 5;
+            reasons.push('❌ Не указан пол (-5)');
+        }
+        if (!user.can_write_private_message) {
+            score -= 10;
+            reasons.push('❌ Закрыты личные сообщения (-10)');
+        }
+        if (!user.photo_max) {
+            score -= 15;
+            reasons.push('❌ Нет фото (проверка photo_max) (-15)');
+        }
+        if (user.last_seen && user.last_seen.time) {
+            const lastSeen = new Date(user.last_seen.time * 1000);
+            const now = new Date();
+            const daysDiff = (now - lastSeen) / (1000 * 60 * 60 * 24);
+            if (daysDiff > 180) {
+                score -= 10;
+                reasons.push(`⚠️ Не заходил более 180 дней (${Math.round(daysDiff)} дней) (-10)`);
+            }
+        } else {
+            score -= 5;
+            reasons.push('⚠️ Нет данных о последнем визите (-5)');
+        }
+
+        score = Math.max(0, score);
+
+        let verdict;
+        if (score >= 70) verdict = '✅ Страница выглядит НАСТОЯЩЕЙ';
+        else if (score >= 40) verdict = '⚠️ Страница ВЫЗЫВАЕТ СОМНЕНИЯ';
+        else verdict = '❌ Страница похожа на ФЕЙК';
+
+        const userInfo = `
+📱 **Имя:** ${user.first_name} ${user.last_name}
+🔗 **Ссылка:** https://vk.com/${user.screen_name || user.id}
+👤 **ID:** ${user.id}
+📊 **Подписчики:** ${user.followers_count || 0}
+📱 **Мобильный:** ${user.has_mobile ? '✅ Да' : '❌ Нет'}
+🖼️ **Фото:** ${user.has_photo ? '✅ Есть' : '❌ Нет'}
+📝 **Статус:** ${user.status || 'Не указан'}
+${user.online ? '🟢 **В сети сейчас**' : ''}
+        `;
+
+        return {
+            verdict,
+            score,
+            reasons: reasons.length > 0 ? reasons : ['✅ Все проверки пройдены'],
+            userInfo,
+            user
+        };
+
+    } catch (error) {
+        console.error('Ошибка при проверке VK:', error);
+        return { error: 'Ошибка при обращении к VK API. Проверьте токен и попробуйте снова.' };
+    }
+}
 // ====== СТАРЫЕ МАРШРУТЫ ======
 app.get('/static', function(request, response) {
     response.json({ header: "Hello", body: "Octagon NodeJS Test" });
@@ -210,6 +324,7 @@ bot.onText(/\/help/, (msg) => {
         '/deleteItem ID - удалить предмет по ID\n' +
         '/getItemByID ID - получить предмет по ID' +
         '!qr текст - создать QR-код из текста или ссылки\n' +
+        '/vk ссылка_или_id - проверить страницу ВК на фейковость\n' +
         '!webscr URL - сделать скриншот веб-страницы' ;
     bot.sendMessage(msg.chat.id, helpText);
 });
@@ -364,6 +479,29 @@ bot.onText(/!webscr (.+)/, async (msg, match) => {
         if (browser) await browser.close();
         bot.sendMessage(chatId, '❌ Не удалось сделать скриншот. Проверьте, доступен ли сайт, и попробуйте снова.');
     }
+});
+// Команда /vk — проверка страницы ВКонтакте на фейковость
+bot.onText(/\/vk (.+)/, async (msg, match) => {
+    updateUserLastMessage(msg.from.id);
+    const chatId = msg.chat.id;
+    const identifier = match[1].trim();
+
+    await bot.sendMessage(chatId, '🔍 Проверяю страницу ВКонтакте, подождите...');
+
+    const result = await checkVKProfile(identifier);
+
+    if (result.error) {
+        await bot.sendMessage(chatId, `❌ Ошибка: ${result.error}`);
+        return;
+    }
+
+    let message = `📊 **РЕЗУЛЬТАТ ПРОВЕРКИ**\n\n`;
+    message += `${result.verdict}\n`;
+    message += `📈 **Рейтинг доверия:** ${result.score}%\n\n`;
+    message += `📋 **Детали:**\n${result.userInfo}\n`;
+    message += `📌 **Причины оценки:**\n${result.reasons.map(r => `• ${r}`).join('\n')}`;
+
+    await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
 });
 bot.on('message', (msg) => {
     updateUserLastMessage(msg.from.id);
