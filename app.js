@@ -1,6 +1,8 @@
 const express = require('express');
 const app = express();
 const mysql = require('mysql2');
+const QRCode = require('qrcode');
+const puppeteer = require('puppeteer');
 
 // Настройка подключения к базе данных
 const connection = mysql.createConnection({
@@ -191,6 +193,8 @@ bot.onText(/\/help/, (msg) => {
         '/randomItem - случайный предмет из БД\n' +
         '/deleteItem ID - удалить предмет по ID\n' +
         '/getItemByID ID - получить предмет по ID';
+        '!qr текст - создать QR-код из текста или ссылки\n' +
+        '!webscr URL - сделать скриншот веб-страницы'
     bot.sendMessage(msg.chat.id, helpText);
 });
 
@@ -282,6 +286,61 @@ bot.onText(/\/getItemByID (.+)/, (msg, match) => {
         const message = `(${item.id}) - ${item.name}: ${item.desc}`;
         bot.sendMessage(chatId, message);
     });
+});
+// Команда !qr — генерация QR-кода
+bot.onText(/!qr (.+)/, async (msg, match) => {
+    const chatId = msg.chat.id;
+    const text = match[1];
+
+    try {
+        const qrBuffer = await QRCode.toBuffer(text);
+        await bot.sendPhoto(chatId, qrBuffer, {
+            caption: `✅ QR-код для: "${text}"`
+        });
+    } catch (error) {
+        console.error('Ошибка при генерации QR-кода:', error);
+        bot.sendMessage(chatId, '❌ Не удалось создать QR-код. Проверьте текст и попробуйте снова.');
+    }
+});
+// Команда !webscr — создание скриншота сайта
+bot.onText(/!webscr (.+)/, async (msg, match) => {
+    const chatId = msg.chat.id;
+    let url = match[1];
+
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'http://' + url;
+    }
+
+    try {
+        new URL(url);
+    } catch (_) {
+        bot.sendMessage(chatId, '❌ Пожалуйста, отправьте корректный веб-адрес. Например: !webscr example.com');
+        return;
+    }
+
+    await bot.sendMessage(chatId, '⏳ Делаю скриншот, подождите...');
+
+    let browser = null;
+    try {
+        browser = await puppeteer.launch({
+            headless: true,
+            args: ['--no-sandbox', '--disable-setuid-sandbox']
+        });
+        const page = await browser.newPage();
+        await page.setViewport({ width: 1280, height: 720 });
+        await page.goto(url, { waitUntil: 'networkidle2' });
+        const screenshotBuffer = await page.screenshot({ fullPage: false });
+        await browser.close();
+
+        await bot.sendPhoto(chatId, screenshotBuffer, {
+            caption: `✅ Скриншот для: ${url}`
+        });
+
+    } catch (error) {
+        console.error('Ошибка при создании скриншота:', error);
+        if (browser) await browser.close();
+        bot.sendMessage(chatId, '❌ Не удалось сделать скриншот. Проверьте, доступен ли сайт, и попробуйте снова.');
+    }
 });
 bot.on('message', (msg) => {
     const chatId = msg.chat.id;
