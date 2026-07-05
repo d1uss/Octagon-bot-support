@@ -183,13 +183,15 @@ bot.onText(/\/start/, (msg) => {
 // Если пользователь напишет что-то другое, бот тоже ответит
 // Команда /help — список команд
 bot.onText(/\/help/, (msg) => {
-    const chatId = msg.chat.id;
-    const helpText = 
+    const helpText =
         'Доступные команды:\n' +
         '/help - показать список команд\n' +
         '/site - ссылка на сайт Октагон\n' +
-        '/creator - информация о создателе';
-    bot.sendMessage(chatId, helpText);
+        '/creator - информация о создателе\n' +
+        '/randomItem - случайный предмет из БД\n' +
+        '/deleteItem ID - удалить предмет по ID\n' +
+        '/getItemByID ID - получить предмет по ID';
+    bot.sendMessage(msg.chat.id, helpText);
 });
 
 // Команда /site — ссылка на сайт Октагона
@@ -202,6 +204,84 @@ bot.onText(/\/site/, (msg) => {
 bot.onText(/\/creator/, (msg) => {
     const chatId = msg.chat.id;
     bot.sendMessage(chatId, 'Создатель: Gusev Denis'); // замени на своё ФИО
+});
+// Команда /randomItem – случайный предмет из БД
+bot.onText(/\/randomItem/, (msg) => {
+    const chatId = msg.chat.id;
+    const query = 'SELECT * FROM Items ORDER BY RAND() LIMIT 1';
+    connection.query(query, (err, results) => {
+        if (err) {
+            console.error('Ошибка SELECT random:', err);
+            bot.sendMessage(chatId, 'Ошибка при получении случайного предмета');
+            return;
+        }
+        if (results.length === 0) {
+            bot.sendMessage(chatId, 'В базе данных пока нет предметов');
+            return;
+        }
+        const item = results[0];
+        const message = `(${item.id}) - ${item.name}: ${item.desc}`;
+        bot.sendMessage(chatId, message);
+    });
+});
+// Команда /deleteItem ID – удалить предмет по ID
+bot.onText(/\/deleteItem (.+)/, (msg, match) => {
+    const chatId = msg.chat.id;
+    const id = parseInt(match[1], 10);
+    if (isNaN(id)) {
+        bot.sendMessage(chatId, 'Ошибка: ID должен быть числом');
+        return;
+    }
+
+    // Проверяем, существует ли запись
+    const findQuery = 'SELECT * FROM Items WHERE id = ?';
+    connection.query(findQuery, [id], (err, results) => {
+        if (err) {
+            console.error('Ошибка SELECT для удаления:', err);
+            bot.sendMessage(chatId, 'Ошибка при проверке существования записи');
+            return;
+        }
+        if (results.length === 0) {
+            bot.sendMessage(chatId, 'Ошибка: предмет с таким ID не найден');
+            return;
+        }
+
+        // Удаляем
+        const deleteQuery = 'DELETE FROM Items WHERE id = ?';
+        connection.query(deleteQuery, [id], (err, result) => {
+            if (err) {
+                console.error('Ошибка DELETE:', err);
+                bot.sendMessage(chatId, 'Ошибка при удалении');
+                return;
+            }
+            bot.sendMessage(chatId, 'Удачно');
+        });
+    });
+});
+// Команда /getItemByID ID – получить предмет по ID
+bot.onText(/\/getItemByID (.+)/, (msg, match) => {
+    const chatId = msg.chat.id;
+    const id = parseInt(match[1], 10);
+    if (isNaN(id)) {
+        bot.sendMessage(chatId, 'Ошибка: ID должен быть числом');
+        return;
+    }
+
+    const query = 'SELECT * FROM Items WHERE id = ?';
+    connection.query(query, [id], (err, results) => {
+        if (err) {
+            console.error('Ошибка SELECT по ID:', err);
+            bot.sendMessage(chatId, 'Ошибка при получении предмета');
+            return;
+        }
+        if (results.length === 0) {
+            bot.sendMessage(chatId, 'Ошибка: предмет с таким ID не найден');
+            return;
+        }
+        const item = results[0];
+        const message = `(${item.id}) - ${item.name}: ${item.desc}`;
+        bot.sendMessage(chatId, message);
+    });
 });
 bot.on('message', (msg) => {
     const chatId = msg.chat.id;
