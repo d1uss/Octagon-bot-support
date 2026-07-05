@@ -155,6 +155,64 @@ app.post('/updateItem', function(request, response) {
 });
 
 // Запуск сервера
+// ====== КОД ДЛЯ TELEGRAM-БОТА ======
+
+// 1. Подключаем библиотеку
+const TelegramBot = require('node-telegram-bot-api');
+
+// 2. Вставь сюда токен, который ты получил от @BotFather
+// ВНИМАНИЕ: Замени 'YOUR_TELEGRAM_BOT_TOKEN' на свой реальный токен!
+const token = '8908468520:AAGOD7c-wXdYjN0p4xj__yRZg02_0VegJMc';
+
+// 3. Создаем экземпляр бота. 'polling: true' означает, что бот будет
+// постоянно опрашивать Telegram на наличие новых сообщений[reference:13].
+const bot = new TelegramBot(token, { polling: true });
+
+// 4. Обработчик команды /start
+// Когда пользователь впервые открывает бота или пишет /start,
+// срабатывает этот код[reference:14][reference:15].
+bot.onText(/\/start/, (msg) => {
+    // msg — это объект с информацией о сообщении и о пользователе[reference:16]
+    const chatId = msg.chat.id; // Получаем уникальный ID чата с пользователем[reference:17]
+
+    // Отправляем приветственное сообщение
+    bot.sendMessage(chatId, 'Привет, октагон!');
+});
+
+// 5. Обработчик любого текстового сообщения (для надежности)
+// Если пользователь напишет что-то другое, бот тоже ответит
+// Команда /help — список команд
+bot.onText(/\/help/, (msg) => {
+    const chatId = msg.chat.id;
+    const helpText = 
+        'Доступные команды:\n' +
+        '/help - показать список команд\n' +
+        '/site - ссылка на сайт Октагон\n' +
+        '/creator - информация о создателе';
+    bot.sendMessage(chatId, helpText);
+});
+
+// Команда /site — ссылка на сайт Октагона
+bot.onText(/\/site/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId, 'https://octagon.ru');
+});
+
+// Команда /creator — информация о создателе
+bot.onText(/\/creator/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId, 'Создатель: Gusev Denis'); // замени на своё ФИО
+});
+bot.on('message', (msg) => {
+    const chatId = msg.chat.id;
+    // Если это не команда /start, отправляем приветствие
+    // Это условие нужно, чтобы не дублировать ответ на /start
+    if (msg.text && !msg.text.startsWith('/start')) {
+        bot.sendMessage(chatId, 'Привет, октагон!');
+    }
+});
+
+console.log('Telegram бот запущен и слушает сообщения...');
 app.listen(3000, function() {
     console.log('Сервер запущен на http://localhost:3000');
 });
